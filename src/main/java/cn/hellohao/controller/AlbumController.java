@@ -116,7 +116,12 @@ public class AlbumController {
             }
             JSONObject jsonObj = new JSONObject();
             Album album1 = albumServiceImpl.selectAlbum(album);
-            List<Images> imagesList =  imgAndAlbumService.selectImgForAlbumkey(key);
+            // selectAlbum is owner-scoped (album.setUserid above), so album1 is null when the caller is not
+            // the owner (and not an admin). Only return the image list in that case; otherwise a non-owner
+            // could read another user's album images and the joined album password by supplying the key.
+            List<Images> imagesList = (album1 != null)
+                    ? imgAndAlbumService.selectImgForAlbumkey(key)
+                    : new ArrayList<Images>();
             jsonObj.put("album",album1);
             jsonObj.put("imagesList",imagesList);
             msg.setData(jsonObj);
@@ -230,6 +235,18 @@ public class AlbumController {
             }
             Subject subject = SecurityUtils.getSubject();
             User u = (User) subject.getPrincipal();
+
+            // Verify ownership before updating: without this check any authenticated user could hijack
+            // another user's album (title / password / image set) by supplying its albumkey.
+            Album existing = new Album();
+            existing.setAlbumkey(albumkey);
+            Album owned = albumServiceImpl.selectAlbum(existing);
+            if(owned == null || !(subject.hasRole("admin") || (u != null && u.getId().equals(owned.getUserid())))){
+                msg.setCode("110403");
+                msg.setInfo("无权修改该画廊");
+                return msg;
+            }
+
             Album album = new Album();
             album.setAlbumtitle(albumtitle);
             album.setPassword(password);
